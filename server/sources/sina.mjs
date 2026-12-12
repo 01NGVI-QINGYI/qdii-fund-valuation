@@ -46,7 +46,7 @@ function parseUs(f, name) {
   const change = num(f[4]);
   const prevClose = num(f[26]) ?? (price !== null && change !== null ? price - change : null);
   const bjDate = String(f[3] || '').slice(0, 10);
-  // 新浪美股的时间是北京时间；估值比较需要美东日期，用 ET 字符串还原
+  // 新浪美股字段 3 是北京时间；优先用字段 25 的美东时间，缺失时再换算。
   const et = String(f[25] || '').trim();
   let localDate = bjDate;
   let localTime = String(f[3] || '').slice(11, 19);
@@ -57,6 +57,16 @@ function parseUs(f, name) {
     if (etM[5] === 'PM') hh += 12;
     localDate = `${etM[6]}-${String(months[etM[1]]).padStart(2, '0')}-${String(etM[2]).padStart(2, '0')}`;
     localTime = `${String(hh).padStart(2, '0')}:${etM[4]}:00`;
+  } else if (bjDate && localTime) {
+    const instant = new Date(`${bjDate}T${localTime}+08:00`);
+    if (Number.isFinite(instant.getTime())) {
+      const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      }).formatToParts(instant).map((part) => [part.type, part.value]));
+      localDate = `${parts.year}-${parts.month}-${parts.day}`;
+      localTime = `${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}:${parts.second}`;
+    }
   }
   const valid = price !== null && price > 0 && changePct !== null;
   return {

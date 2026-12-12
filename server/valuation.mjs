@@ -45,7 +45,7 @@
  */
 
 import { classifyCode, sessionGroup, MARKET_CURRENCY } from './lib/symbols.mjs';
-import { allMarketStatus, daysBetween, todayCn, usPhase } from './lib/time.mjs';
+import { allMarketStatus, daysBetween, todayCn, usPhase, usTradeDate } from './lib/time.mjs';
 import { resolveQuotes, getCodeOverride } from './quotes.mjs';
 
 /** 默认是否计入汇率影响。 */
@@ -54,7 +54,7 @@ export const DEFAULT_INCLUDE_FX = true;
 /**
  * 把持仓明细变成带行情、带贡献度的行。
  */
-function buildRows(holdings, quoteMap, navDate) {
+function buildRows(holdings, quoteMap, navDate, currentUsPhase) {
   const rows = [];
   const issues = [];
 
@@ -72,8 +72,13 @@ function buildRows(holdings, quoteMap, navDate) {
     const group = sessionGroup(target.market);
     const currency = MARKET_CURRENCY[target.market];
 
-    const fresh = !!(q?.localDate && navDate && q.localDate > navDate);
-    const stale = !!(q?.localDate && navDate && q.localDate <= navDate);
+    const tradeDate = target.market === 'US'
+      ? usTradeDate(q?.localDate, q?.localTime)
+      : q?.localDate ?? null;
+    const belongsToCurrentUsSession = target.market !== 'US' || !currentUsPhase.open ||
+      tradeDate === currentUsPhase.tradingDayCn;
+    const fresh = !!(tradeDate && navDate && tradeDate > navDate && belongsToCurrentUsSession);
+    const stale = !!(tradeDate && navDate && (tradeDate <= navDate || !belongsToCurrentUsSession));
 
     let status;
     if (!q) status = 'missing';
@@ -98,6 +103,7 @@ function buildRows(holdings, quoteMap, navDate) {
       changePct: Number.isFinite(q?.changePct) ? q.changePct : null,
       quoteAt: q?.quoteAt ?? null,
       localDate: q?.localDate ?? null,
+      tradeDate,
       provider: q?.provider ?? null,
       delayed: !!q?.delayed,
       suspended: status === 'suspended',
@@ -124,10 +130,10 @@ function buildRows(holdings, quoteMap, navDate) {
 export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = DEFAULT_INCLUDE_FX }) {
   const navDate = profile.latestNav?.date ?? null;
   const navValue = profile.latestNav?.nav ?? null;
-  const { rows, issues } = buildRows(holdings?.holdings || [], quoteMap, navDate);
+  const phase = usPhase();
+  const { rows, issues } = buildRows(holdings?.holdings || [], quoteMap, navDate, phase);
 
   const markets = allMarketStatus();
-  const phase = usPhase();
 
   if (!rows.length) {
     // 分辨两种"没有持仓"：真的不投股票 vs 通过基金/ETF 间接持有但未披露穿透
@@ -354,7 +360,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
       confidence,
       state,
       includeFx,
-      // 当前处于美股哪个阶段（盘前 / 盘中 / 盘后 / 休市）。
+      // 当前处于美股哪个阶段（隔夜 / 盘前 / 常规盘 / 盘后 / 休市）。
       // 前端据此决定把估算值放进哪一列，其余列显示「——」。
       session: phase.phase,
       sessionLabel: phase.label,

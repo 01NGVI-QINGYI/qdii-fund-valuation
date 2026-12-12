@@ -28,10 +28,15 @@ export function renderRibbon(indices, markets) {
 }
 
 const PHASE_TEXT = {
-  pre: '未开盘',
-  open: '交易中',
+  overnight: '隔夜交易',
+  pre: '盘前交易',
+  open: '常规交易',
+  after: '盘后交易',
+  transition: '时段交接',
+  maintenance: '维护暂停',
   break: '午间休市',
   closed: '已收盘',
+  gap: '休市',
 };
 
 function clockChip(m) {
@@ -48,7 +53,7 @@ function clockChip(m) {
   const title = [
     `${m.label} ${stateText}${m.note && !closedNote ? ` · ${m.note}` : ''}`,
     `交易时段 ${m.session}`,
-    m.open || m.phase === 'break' || m.phase === 'closed'
+    m.open || ['break', 'closed', 'transition', 'maintenance'].includes(m.phase)
       ? `已交易 ${fmt.duration(m.elapsedMin)} / 共 ${fmt.duration(m.totalMin)}`
       : `距开盘 ${fmt.duration(m.remainMin)}`,
   ].filter(Boolean).join('\n');

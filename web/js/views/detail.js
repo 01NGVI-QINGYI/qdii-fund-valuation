@@ -15,6 +15,11 @@ const STATUS_TEXT = {
   missing: '无行情',
 };
 
+function holdingStatusText(row, markets) {
+  if (row.status === 'pending' && markets?.[row.sessionGroup]?.open) return '等待当前交易日行情';
+  return STATUS_TEXT[row.status] || '';
+}
+
 function hhmm(ms) {
   const d = new Date(ms);
   return new Intl.DateTimeFormat('en-GB', {
@@ -195,7 +200,7 @@ function build(root, fund, handlers) {
   ]);
 
   /* 主数值 */
-  const heroLabel = h('div', { class: 'hero-label' }, '盘中估算涨跌');
+  const heroLabel = h('div', { class: 'hero-label' }, '当前阶段估算涨跌');
   const heroSign = h('span', { class: 'pct-sign' });
   const heroVal = h('span', { class: 'pct-val' }, '—');
   const heroUnit = h('span', { class: 'pct-unit' }, '%');
@@ -297,7 +302,7 @@ function build(root, fund, handlers) {
   return {
     code: fund.code,
     refs: {
-      mkBadges, dtMeta, heroSign, heroVal, heroNum, heroSub, gFill, gVal, gCap,
+      mkBadges, dtMeta, heroLabel, heroSign, heroVal, heroNum, heroSub, gFill, gVal, gCap,
       factVals, intradayBox, intradayNote, navBox, navNote,
       holdBody, holdSrc, fxStrip, issuesBox, foot, holdCard,
       pos: refs.pos,
@@ -377,6 +382,7 @@ function updateHoldings(refs, fund) {
   const maxAbs = Math.max(...rows.map((r) => Math.abs(r.contributionPct || 0)), 0.001);
 
   for (const r of rows) {
+    const statusText = holdingStatusText(r, fund.markets);
     const tone = fmt.signClass(r.changePct);
     const cAbs = Math.abs(r.contributionPct || 0);
     const barW = Math.max(1, (cAbs / maxAbs) * 14);
@@ -392,14 +398,16 @@ function updateHoldings(refs, fund) {
       h('div', { class: 'h-name' }, [
         h('span', { class: `h-mkt m-${r.market}` }, fmt.marketLabel(r.market)),
         h('span', { class: 'h-title' }, r.name),
-        h('span', { class: `h-st ${r.status}`, title: STATUS_TEXT[r.status] || '' }),
+        h('span', { class: `h-st ${r.status}`, title: statusText }),
       ]),
       h('span', { class: 'h-code' }, r.code),
     ]);
 
     refs.holdBody.appendChild(h('tr', {
       class: r.status !== 'fresh' ? 'is-pending' : '',
-      title: r.quoteAt ? `${STATUS_TEXT[r.status]} · 行情 ${r.quoteAt}${r.provider ? ` · ${r.provider}` : ''}` : STATUS_TEXT[r.status],
+      title: r.quoteAt
+        ? `${statusText} · 行情 ${r.quoteAt}${r.tradeDate && r.tradeDate !== r.localDate ? ` · Nasdaq 交易日 ${r.tradeDate}` : ''}${r.provider ? ` · ${r.provider}` : ''}`
+        : statusText,
     }, [
       nameCell,
       h('td', {}, `${r.weight.toFixed(2)}%`),
@@ -583,6 +591,13 @@ export function renderDetail(root, payload, handlers) {
 
   /* 主数值 */
   const tone = e ? fmt.signClass(e.changePct) : 'flat';
+  const heroLabels = {
+    overnight: '夜盘估算涨跌',
+    pre: '盘前估算涨跌',
+    open: '常规盘估算涨跌',
+    after: '盘后估算涨跌',
+  };
+  setText(refs.heroLabel, heroLabels[e?.session] || '当前阶段估算涨跌', null);
   if (e) {
     setClass(refs.heroNum, 'up', tone === 'up');
     setClass(refs.heroNum, 'down', tone === 'down');
@@ -598,12 +613,14 @@ export function renderDetail(root, payload, handlers) {
   /* 副信息 */
   clear(refs.heroSub);
   if (e) {
+    const waitingForQuote = e.state === 'pending' &&
+      (e.pending || []).some((p) => fund.markets?.[p.group]?.open);
     refs.heroSub.append(
       h('span', {}, ['估算净值 ', h('b', {}, fmt.nav(e.nav))]),
       h('span', { class: 'sep' }, '·'),
       h('span', {}, ['最新净值 ', h('b', {}, fmt.nav(fund.nav.value)), ` (${fund.nav.date || '—'})`]),
       h('span', { class: 'sep' }, '·'),
-      h('span', {}, fmt.stateText(e.state)),
+      h('span', {}, waitingForQuote ? '等待行情更新' : fmt.stateText(e.state)),
     );
     if (e.state === 'settled') {
       refs.heroSub.appendChild(h('span', { class: 'flag flag-muted' }, '无待估空间'));

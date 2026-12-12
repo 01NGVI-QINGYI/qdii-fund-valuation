@@ -380,6 +380,8 @@ export async function fetchQuotesBySecid(items) {
         if (!d || !Number.isFinite(Number(d.f2))) continue;
         const ts = Number(d.f124);
         const dt = Number.isFinite(ts) && ts > 0 ? new Date(ts * 1000) : null;
+        const market = item.key.split(':', 1)[0];
+        const timeZone = market === 'US' ? 'America/New_York' : 'Asia/Shanghai';
         out.set(item.key, {
           price: Number(d.f2),
           changePct: Number.isFinite(Number(d.f3)) ? Number(d.f3) : null,
@@ -387,10 +389,10 @@ export async function fetchQuotesBySecid(items) {
           name: d.f14,
           provider: 'eastmoney-delay',
           valid: Number(d.f2) > 0,
-          localDate: dt ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(dt) : null,
+          localDate: dt ? new Intl.DateTimeFormat('en-CA', { timeZone }).format(dt) : null,
           localTime: dt
             ? new Intl.DateTimeFormat('en-GB', {
-                timeZone: 'Asia/Shanghai',
+                timeZone,
                 hour: '2-digit',
                 minute: '2-digit',
                 second: '2-digit',

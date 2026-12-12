@@ -57,14 +57,30 @@ export function isUsDst(date = new Date()) {
   return date.getTime() >= start && date.getTime() < end;
 }
 
+/** 美股 23/5 时段（北京时间，分钟数）。 */
+function usSchedule(date = new Date()) {
+  const dst = isUsDst(date);
+  const offset = (dst ? 12 : 13) * 60;
+  const shift = (h, m = 0) => (h * 60 + m + offset) % 1440;
+  return {
+    dst,
+    nightStart: shift(21),
+    nightEnd: shift(3, 55),
+    transitionEnd: shift(4),
+    preStart: shift(4),
+    openStart: shift(9, 30),
+    afterStart: shift(16),
+    afterEnd: shift(20),
+  };
+}
+
 /**
  * 交易时段（北京时间，分钟数）。
- * 美股用美东 09:30–16:00 换算：夏令时 +12h，冬令时 +13h。
+ * 美股按 Nasdaq 23/5 时段：新增美东 21:00–次日 03:55 夜盘，
+ * 03:55–04:00 为交接，20:00–21:00 为每日维护暂停。
  */
 export function sessions(date = new Date()) {
-  const dst = isUsDst(date);
-  const usOpen = (9 * 60 + 30) + (dst ? 12 : 13) * 60;
-  const usClose = (16 * 60) + (dst ? 12 : 13) * 60;
+  const us = usSchedule(date);
   return {
     CN: [
       [9 * 60 + 30, 11 * 60 + 30],
@@ -79,8 +95,13 @@ export function sessions(date = new Date()) {
       [8 * 60, 10 * 60 + 30],
       [11 * 60 + 30, 14 * 60],
     ],
-    US: [[usOpen % 1440, usClose % 1440]],
-    usDst: dst,
+    US: [
+      [us.nightStart, us.nightEnd],
+      [us.preStart, us.openStart],
+      [us.openStart, us.afterStart],
+      [us.afterStart, us.afterEnd],
+    ],
+    usDst: us.dst,
   };
 }
 
@@ -99,12 +120,13 @@ export const MARKET_NAME = MARKET_LABEL;
  * 按「已交易的分钟数 ÷ 当日应交易的分钟数」算，所以午休期间进度会停住不动
  * ——这比按自然时间线性推进更符合直觉（午休本来就不产生行情）。
  *
- * 美股跨零点，单独处理：交易日起点是 21:30（夏令时），终点落在次日凌晨。
+ * 美股 23/5 时段由 usPhase 单独处理，其他市场按日内时段计算。
  *
- * @returns {{phase:'pre'|'open'|'break'|'closed', progress:number,
+ * @returns {{phase:string, progress:number,
  *            elapsedMin:number, totalMin:number, remainMin:number}}
  */
 export function sessionProgress(market, date = new Date()) {
+  if (market === 'US') return usPhase(date);
   const ranges = sessions(date)[market] || [];
   const mins = cnParts(date).minutes;
   if (!ranges.length) {
@@ -172,68 +194,120 @@ export function humanMinutes(m) {
   return `${mm} 分`;
 }
 
+/** 下一个工作日的北京时间夜盘开市还需多少分钟。 */
+function minutesUntilNextUsOpen(parts, nightStart) {
+  const businessDay = parts.weekday >= 1 && parts.weekday <= 5;
+  if (businessDay && parts.minutes < nightStart) return nightStart - parts.minutes;
+  const daysAhead = parts.weekday === 6 ? 2 : parts.weekday === 0 ? 1 : 1;
+  return daysAhead * 1440 + nightStart - parts.minutes;
+}
+
 /**
- * 美股当日所处阶段（北京时间）。
+ * 美股 23/5 阶段（北京时间）。每个交易日从当天夜盘开始，交易到次日
+ * 盘后结束；交易日凌晨的常规盘和盘后归属前一个北京时间交易日。
  *
- * 本工具主打美股方向的 QDII，所以「盘前 / 盘中 / 盘后」按美股时段划分
- * （夏令时；冬令时整体后移 1 小时）：
- *
- *   盘前  16:00 – 21:30   美股盘前交易
- *   盘中  21:30 – 次日 04:00  常规交易时段
- *   盘后  04:00 – 08:00   盘后交易时段
- *   gap   08:00 – 16:00   美股完全休市 —— 三个估算列都显示「——」
- *
- * 之所以按阶段区分，是因为三个阶段的行情性质完全不同：盘前时美股还没
- * 交易过，估算基本只反映港股 / 日股持仓；盘中是实时变动的；盘后拿到的是
- * 刚收盘那一场的最终结果。
- *
- * 周末按"对应的美股交易日是否存在"判断：周六凌晨属于周五那一场，仍然有效；
- * 周一凌晨对应周日，没有交易，算休市。美股假期未单独处理。
+ * 周末按 Nasdaq 的 Sunday evening–Friday evening 周期处理；美国交易所
+ * 节假日未单独建表。
  */
 export function usPhase(date = new Date()) {
   const p = cnParts(date);
-  const dst = isUsDst(date);
-
-  // 四个分界点（北京时间，分钟）
-  const afterStart = dst ? 4 * 60 : 5 * 60; // 盘后开始
-  const afterEnd = dst ? 8 * 60 : 9 * 60; // 盘后结束
-  const preStart = dst ? 16 * 60 : 17 * 60; // 盘前开始
-  const openStart = dst ? 21 * 60 + 30 : 22 * 60 + 30; // 常规时段开始
-
+  const schedule = usSchedule(date);
+  const {
+    dst, nightStart, nightEnd, transitionEnd, preStart,
+    openStart, afterStart, afterEnd,
+  } = schedule;
   const m = p.minutes;
-  const prevWeekday = cnParts(new Date(date.getTime() - 86400000)).weekday;
+  const previous = cnParts(new Date(date.getTime() - 86400000));
   const isSessionDay = (wd) => wd >= 1 && wd <= 5;
+  const isBusinessDay = (weekday) => isSessionDay(weekday);
+  const nightMinutes = nightEnd - nightStart;
+  const preMinutes = openStart - preStart;
+  const regularMinutes = afterStart + 1440 - openStart;
+  const totalMin = nightMinutes + preMinutes + regularMinutes + (afterEnd - afterStart);
 
-  let phase;
-  if (m < afterStart) {
-    // 还在前一天的常规时段里
-    phase = isSessionDay(prevWeekday) ? 'open' : 'gap';
+  let phase = 'gap';
+  let elapsedMin = 0;
+  let tradingDayCn = null;
+  let candidateWeekday = null;
+  if (m >= nightStart && m < nightEnd) {
+    phase = 'overnight'; candidateWeekday = p.weekday; tradingDayCn = p.date;
+    elapsedMin = m - nightStart;
+  } else if (m >= nightEnd && m < transitionEnd) {
+    phase = 'transition'; candidateWeekday = p.weekday; tradingDayCn = p.date;
+    elapsedMin = nightMinutes;
+  } else if (m >= preStart && m < openStart) {
+    phase = 'pre'; candidateWeekday = p.weekday; tradingDayCn = p.date;
+    elapsedMin = nightMinutes + m - preStart;
+  } else if (m >= openStart) {
+    phase = 'open'; candidateWeekday = p.weekday; tradingDayCn = p.date;
+    elapsedMin = nightMinutes + preMinutes + m - openStart;
+  } else if (m < afterStart) {
+    phase = 'open'; candidateWeekday = previous.weekday; tradingDayCn = previous.date;
+    elapsedMin = nightMinutes + preMinutes + m + 1440 - openStart;
   } else if (m < afterEnd) {
-    phase = isSessionDay(prevWeekday) ? 'after' : 'gap';
-  } else if (m < preStart) {
-    phase = 'gap';
-  } else if (m < openStart) {
-    phase = isSessionDay(p.weekday) ? 'pre' : 'gap';
-  } else {
-    phase = isSessionDay(p.weekday) ? 'open' : 'gap';
+    phase = 'after'; candidateWeekday = previous.weekday; tradingDayCn = previous.date;
+    elapsedMin = nightMinutes + preMinutes + regularMinutes + m - afterStart;
+  } else if (m < nightStart) {
+    phase = 'maintenance'; candidateWeekday = previous.weekday;
+    elapsedMin = totalMin;
   }
 
-  const LABEL = { pre: '盘前', open: '盘中', after: '盘后', gap: '休市' };
+  const maintenanceDay = phase === 'maintenance' && isBusinessDay(candidateWeekday);
+  if (phase !== 'gap' && phase !== 'maintenance' && !isBusinessDay(candidateWeekday)) {
+    phase = 'gap';
+    tradingDayCn = null;
+    elapsedMin = 0;
+  } else if (phase === 'maintenance' && !maintenanceDay) {
+    phase = 'gap';
+    elapsedMin = 0;
+  }
+
+  const LABEL = {
+    overnight: '隔夜盘', pre: '盘前', open: '常规盘', after: '盘后',
+    transition: '时段交接', maintenance: '维护暂停', gap: '休市',
+  };
   const win = (a, b) => `${fmtMin(a)} – ${fmtMin(b)}`;
   const WINDOW = {
+    overnight: win(nightStart, nightEnd),
+    transition: win(nightEnd, transitionEnd),
     pre: win(preStart, openStart),
-    open: win(openStart, afterStart),
+    open: `${fmtMin(openStart)} – 次日 ${fmtMin(afterStart)}`,
     after: win(afterStart, afterEnd),
-    gap: `盘前 ${fmtMin(preStart)} 开始`,
+    maintenance: win(afterEnd, nightStart),
+    gap: `夜盘 ${fmtMin(nightStart)} 开始`,
   };
+  const window = WINDOW[phase];
+  const open = ['overnight', 'pre', 'open', 'after'].includes(phase);
+  const nextOpenMin = phase === 'gap'
+    ? minutesUntilNextUsOpen(p, nightStart)
+    : phase === 'maintenance'
+      ? minutesUntilNextUsOpen(p, nightStart)
+      : Math.max(0, totalMin - elapsedMin);
+  const progress = Math.min(1, elapsedMin / totalMin);
+  const session = [
+    `夜盘 ${win(nightStart, nightEnd)}`,
+    `盘前 ${win(preStart, openStart)}`,
+    `常规 ${fmtMin(openStart)} – 次日 ${fmtMin(afterStart)}`,
+    `盘后 ${win(afterStart, afterEnd)}`,
+    `维护 ${win(afterEnd, nightStart)}`,
+  ].join(' / ');
 
   return {
     phase,
     label: LABEL[phase],
-    window: WINDOW[phase],
-    // 四个分界点透出给前端，用于标注各列的时间段
-    bounds: { preStart, openStart, afterStart, afterEnd },
+    window,
+    bounds: { nightStart, nightEnd, transitionEnd, preStart, openStart, afterStart, afterEnd },
     dst,
+    open,
+    tradingDayCn,
+    progress,
+    elapsedMin,
+    totalMin,
+    remainMin: phase === 'gap' || phase === 'maintenance'
+      ? nextOpenMin
+      : Math.max(0, totalMin - elapsedMin),
+    session,
+    sessionShort: '23/5',
   };
 }
 
@@ -255,22 +329,13 @@ export function marketStatus(market, date = new Date()) {
   const inRange = (m, [a, b]) => (a <= b ? m >= a && m < b : m >= a || m < b);
 
   if (market === 'US') {
-    const [a, b] = ranges[0];
-    const openNow = inRange(p.minutes, [a, b]);
-    // 美股"今天"这个交易日的本地日期：零点前属于前一自然日
-    const tradingDayCn = p.minutes < b && (a > b) ? shiftDate(p.date, -1) : p.date;
-    const prog = sessionProgress(market, date);
-    const usShort = s.usDst ? '21:30–04:00' : '22:30–05:00';
+    const phase = usPhase(date);
+    const weekend = p.weekday === 0 || p.weekday === 6;
     return {
       market,
       label: MARKET_LABEL[market],
-      open: openNow,
-      // 北京时间的交易时段描述，用于 UI 展示
-      session: s.usDst ? '21:30 – 04:00' : '22:30 – 05:00',
-      sessionShort: usShort,
-      tradingDayCn,
-      note: s.usDst ? '夏令时' : '冬令时',
-      ...prog,
+      ...phase,
+      note: phase.open ? (phase.dst ? '夏令时' : '冬令时') : weekend ? '周末休市' : '',
     };
   }
 
@@ -316,6 +381,18 @@ export function shiftDate(dateStr, days) {
   const dt = new Date(Date.UTC(y, m - 1, d));
   dt.setUTCDate(dt.getUTCDate() + days);
   return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Nasdaq 的交易日从美东前一日 21:00 开始。
+ * 交易所本地时间 21:00–23:59 的报价，归属下一自然日交易日。
+ */
+export function usTradeDate(localDate, localTime) {
+  if (!localDate) return null;
+  const match = /^(\d{2}):(\d{2})/.exec(String(localTime || ''));
+  if (!match) return localDate;
+  const minute = Number(match[1]) * 60 + Number(match[2]);
+  return minute >= 21 * 60 ? shiftDate(localDate, 1) : localDate;
 }
 
 /** 北京时间今天（YYYY-MM-DD）。 */

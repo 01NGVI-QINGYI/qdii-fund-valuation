@@ -10,10 +10,10 @@
  */
 
 import { readJson, writeJson, usesImmediateJsonStore } from './lib/store.mjs';
-import { todayCn } from './lib/time.mjs';
+import { allMarketStatus, todayCn } from './lib/time.mjs';
 
 const SAMPLE_INTERVAL_MS = 60_000;
-const MAX_POINTS = 720; // 一天 12 小时
+const MAX_POINTS = 1440; // 北京时间自然日最多 24 小时
 const WRITE_DEBOUNCE_MS = 15_000;
 
 /** code -> { date, points: [{ t, pct, nav }] } */
@@ -21,18 +21,10 @@ const memo = new Map();
 const dirty = new Set();
 let flushTimer = null;
 
-/** 采样窗口：只要有市场在交易就值得采样。 */
+/** 采样窗口跟随 A 股、港股、日股和美股各自的实际交易状态。 */
 function withinSamplingWindow(date = new Date()) {
-  const p = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Shanghai',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
-  const [h, m] = p.split(':').map(Number);
-  const mins = h * 60 + m;
-  // 北京时间 09:00 – 次日 05:30 覆盖 A股/港股/美股
-  return mins >= 9 * 60 || mins <= 5 * 60 + 30;
+  const markets = allMarketStatus(date);
+  return ['US', 'HK', 'JP', 'CN'].some((market) => markets[market]?.open);
 }
 
 async function load(code) {

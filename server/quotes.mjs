@@ -11,6 +11,7 @@ import * as tencent from './sources/tencent.mjs';
 import * as sina from './sources/sina.mjs';
 import { fetchQuotesBySecid, resolveUnknownBySearch } from './sources/eastmoney.mjs';
 import { toEastmoneySecid, EM_MKT_TO_MARKET } from './lib/symbols.mjs';
+import { marketStatus, usTradeDate } from './lib/time.mjs';
 
 const QUOTE_TTL = 5000;
 
@@ -30,6 +31,33 @@ export function getCodeOverride(code) {
 
 function keyOf(t) {
   return `${t.market}:${t.code}`;
+}
+
+function quoteTradeDate(target, quote) {
+  if (target.market !== 'US') return quote?.localDate ?? null;
+  return usTradeDate(quote?.localDate, quote?.localTime);
+}
+
+function quoteRank(quote) {
+  const date = quote?.localDate;
+  return date ? `${date} ${quote?.localTime || '00:00:00'}` : '';
+}
+
+function needsCurrentSessionQuote(target, quote, usStatus) {
+  if (!isUsable(quote)) return true;
+  return target.market === 'US' && usStatus.open &&
+    quoteTradeDate(target, quote) !== usStatus.tradingDayCn;
+}
+
+function shouldReplaceQuote(target, current, candidate, usStatus) {
+  if (!isUsable(candidate)) return false;
+  if (!isUsable(current)) return true;
+  if (target.market === 'US' && usStatus.open) {
+    const currentIsToday = quoteTradeDate(target, current) === usStatus.tradingDayCn;
+    const candidateIsToday = quoteTradeDate(target, candidate) === usStatus.tradingDayCn;
+    if (currentIsToday !== candidateIsToday) return candidateIsToday;
+  }
+  return quoteRank(candidate) > quoteRank(current);
 }
 
 /**
@@ -76,18 +104,22 @@ export async function resolveQuotes(targets) {
   }
   if (!need.length) return out;
 
+  // 新增隔夜盘期间，腾讯/新浪旧快照仍可能有效但停留在上一个交易日。
+  // 这时也请求备用源，并优先使用时间戳已进入当前 Nasdaq 交易日的报价。
+  const usStatus = marketStatus('US');
+
   let fetched = await safe(() => tencent.fetchQuotes(need));
 
-  const missing = need.filter((t) => !isUsable(fetched.get(keyOf(t))));
+  const missing = need.filter((t) => needsCurrentSessionQuote(t, fetched.get(keyOf(t)), usStatus));
   if (missing.length) {
     const fb = await safe(() => sina.fetchQuotes(missing));
     for (const t of missing) {
       const q = fb.get(keyOf(t));
-      if (isUsable(q)) fetched.set(keyOf(t), q);
+      if (shouldReplaceQuote(t, fetched.get(keyOf(t)), q, usStatus)) fetched.set(keyOf(t), q);
     }
   }
 
-  const stillMissing = need.filter((t) => !isUsable(fetched.get(keyOf(t))));
+  const stillMissing = need.filter((t) => needsCurrentSessionQuote(t, fetched.get(keyOf(t)), usStatus));
   if (stillMissing.length) {
     const items = stillMissing
       .map((t) => {
@@ -100,7 +132,11 @@ export async function resolveQuotes(targets) {
       .filter(Boolean);
     if (items.length) {
       const fb2 = await safe(() => fetchQuotesBySecid(items));
-      for (const [k, q] of fb2) if (isUsable(q)) fetched.set(k, q);
+      for (const t of stillMissing) {
+        const k = keyOf(t);
+        const q = fb2.get(k);
+        if (shouldReplaceQuote(t, fetched.get(k), q, usStatus)) fetched.set(k, q);
+      }
       // 延迟源也要让 UI 知道
     }
   }

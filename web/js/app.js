@@ -165,7 +165,7 @@ function paintBoard({ animateOrder = false } = {}) {
   paintPhaseHeaders();
 }
 
-/** 把服务端的盘前/盘中/盘后时间段写到表头，并高亮当前阶段。 */
+/** 把服务端的美股阶段时间写到表头，并高亮当前阶段。 */
 function paintPhaseHeaders() {
   const phase = state.phase;
   if (!phase) return;
@@ -173,6 +173,7 @@ function paintPhaseHeaders() {
   // 服务端给的是北京时间，这里换算成用户本地时区再显示
   const mm = (v) => beijingMinutesToLocal(v);
   const win = {
+    overnight: `${mm(b.nightStart)} – ${mm(b.nightEnd)}`,
     pre: `${mm(b.preStart)} – ${mm(b.openStart)}`,
     open: `${mm(b.openStart)} – ${mm(b.afterStart)}`,
     after: `${mm(b.afterStart)} – ${mm(b.afterEnd)}`,

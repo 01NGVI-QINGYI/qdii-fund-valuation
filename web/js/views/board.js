@@ -17,10 +17,11 @@ export const RETURN_COLUMNS = [
   { key: 'y3', title: '近3年' },
 ];
 
-/** 三个估算列对应美股阶段；不在该阶段时显示「——」。 */
+/** 四个估算列对应美股阶段；暂停或休市时不显示阶段估算。 */
 export const EST_COLUMNS = [
+  { key: 'overnight', title: '夜盘估算', phase: '隔夜盘' },
   { key: 'pre', title: '盘前估算', phase: '盘前' },
-  { key: 'open', title: '盘中估算', phase: '盘中' },
+  { key: 'open', title: '常规盘估算', phase: '常规盘' },
   { key: 'after', title: '盘后估算', phase: '盘后' },
 ];
 
@@ -59,7 +60,8 @@ function flagsFor(fund) {
   if (e && e.state === 'settled') {
     flags.push(h('span', { class: 'flag flag-muted' }, '已结算'));
   } else if (e && e.state === 'pending') {
-    flags.push(h('span', { class: 'flag flag-muted' }, '待开盘'));
+    const waitingForQuote = (e.pending || []).some((p) => fund.markets?.[p.group]?.open);
+    flags.push(h('span', { class: 'flag flag-muted' }, waitingForQuote ? '等待行情' : '待开盘'));
   } else if (e && e.state === 'partial') {
     flags.push(h('span', { class: 'flag flag-live' }, '部分'));
   }
@@ -76,11 +78,19 @@ function estCell() {
   return { td, main, nav, dash };
 }
 
-function updateEstCell(cell, active, e) {
+function updateEstCell(cell, active, e, waitingForQuote = false) {
   if (!active || !e) {
     cell.main.hidden = true;
     cell.nav.hidden = true;
     cell.dash.hidden = false;
+    cell.dash.textContent = '—';
+    return;
+  }
+  if (waitingForQuote && e.state === 'pending') {
+    cell.main.hidden = true;
+    cell.nav.hidden = true;
+    cell.dash.hidden = false;
+    cell.dash.textContent = '待行情';
     return;
   }
   cell.main.hidden = false;
@@ -153,7 +163,7 @@ function buildRow(fund, handlers) {
   const navDateEl = h('span', { class: 'nav-date' }, '');
   const tdNav = h('td', { class: 'c-num c-nav' }, [navEl, navDateEl]);
 
-  /* 盘前 / 盘中 / 盘后 */
+  /* 隔夜 / 盘前 / 常规盘 / 盘后 */
   const cells = EST_COLUMNS.map(() => estCell());
   cells.forEach((c, i) => { c.td.dataset.col = EST_COLUMNS[i].key; });
 
@@ -225,10 +235,12 @@ function updateRow(row, fund, handlers) {
   setText(refs.navEl, fmt.nav(fund.nav?.value), null);
   setText(refs.navDateEl, fund.nav?.date ? fmt.shortDate(fund.nav.date) : '', null);
 
-  /* 三个估算列：只有当前美股阶段那一列有值 */
+  /* 只有当前美股阶段那一列有值；缺少当前交易日行情时明确等待行情 */
   const session = e?.session || 'gap';
+  const waitingForQuote = e?.state === 'pending' &&
+    (e.pending || []).some((p) => fund.markets?.[p.group]?.open);
   EST_COLUMNS.forEach((col, i) => {
-    updateEstCell(refs.cells[i], session === col.key, e);
+    updateEstCell(refs.cells[i], session === col.key, e, waitingForQuote);
     setClass(refs.cells[i].td, 'is-active', session === col.key);
   });
 
