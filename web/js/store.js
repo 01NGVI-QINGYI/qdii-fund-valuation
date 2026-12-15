@@ -1,3 +1,5 @@
+import { hasUsableEstimate } from './format.js';
+
 /** 本地偏好与自选列表（localStorage）。 */
 
 import { DEFAULT_WATCH } from './catalog.js';
@@ -155,7 +157,7 @@ export function loadWatchSnapshot() {
 }
 
 export function saveWatchSnapshot(funds) {
-  const clean = (funds || []).filter((f) => f?.code && f?.estimate);
+  const clean = (funds || []).filter((f) => f?.code && f?.nav && !f._cached && !f._loadError);
   if (clean.length) write(KEY_WATCH_SNAPSHOT, { savedAt: Date.now(), funds: clean });
 }
 
@@ -269,7 +271,7 @@ export function derivePosition(pos, estimate) {
 
   // 今日预估收益 = 持仓金额 × 估算涨跌%（持仓金额按最新净值计）
   let todayPnl = null;
-  if (Number.isFinite(amount) && Number.isFinite(estimate?.changePct)) {
+  if (Number.isFinite(amount) && hasUsableEstimate(estimate)) {
     todayPnl = (amount * estimate.changePct) / 100;
   }
 

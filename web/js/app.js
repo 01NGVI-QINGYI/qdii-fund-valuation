@@ -95,11 +95,13 @@ function renderEmptyChips() {
 
 /* ── 数据刷新 ───────────────────────────────────────────────────────── */
 
+const sortableChange = (f) => !f._cached && fmt.hasUsableEstimate(f.estimate) ? f.estimate.changePct : -Infinity;
+
 function sortedFunds(funds) {
   const prefs = store.getPrefs();
   const list = [...funds];
   if (prefs.sort === 'change') {
-    list.sort((a, b) => (b.estimate?.changePct ?? -Infinity) - (a.estimate?.changePct ?? -Infinity));
+    list.sort((a, b) => (sortableChange(b)) - (sortableChange(a)));
   } else if (prefs.sort === 'coverage') {
     list.sort((a, b) => (b.estimate?.coveragePct ?? -1) - (a.estimate?.coveragePct ?? -1));
   } else if (prefs.sort === 'name') {
@@ -131,6 +133,7 @@ function paintBoard({ animateOrder = false } = {}) {
     positions,
     animateOrder,
     loadingCodes: state.loadingCodes,
+    markets: state.markets,
     onSelect: selectFund,
     onRemove: (code) => {
       store.removeFromWatch(code);
@@ -203,13 +206,15 @@ function renderFootSum(funds, positions, showPnl) {
   let hasAmount = false;
   let hasProfit = false;
   let hasToday = false;
+  let missingToday = 0;
 
   for (const f of funds) {
-    const pos = store.derivePosition(positions[f.code], f.estimate);
+    const pos = store.derivePosition(positions[f.code], f._cached ? null : f.estimate);
     if (!pos) continue;
     if (fmt.isNum(pos.amount)) { totalAmount += pos.amount; hasAmount = true; }
     if (fmt.isNum(pos.profit)) { totalProfit += pos.profit; hasProfit = true; }
     if (fmt.isNum(pos.todayPnl)) { totalToday += pos.todayPnl; hasToday = true; }
+    else if (fmt.isNum(pos.amount)) missingToday++;
   }
 
   if (!hasAmount && !hasToday && !hasProfit) {
@@ -227,13 +232,14 @@ function renderFootSum(funds, positions, showPnl) {
   }
   if (hasToday) {
     box.appendChild(h('span', { class: fmt.signClass(totalToday) },
-      ['今日预估 ', h('b', {}, fmt.money(totalToday, { sign: true }))]));
+      [missingToday ? '今日预估（部分持仓） ' : '今日预估 ', h('b', {}, fmt.money(totalToday, { sign: true }))]));
   }
 }
 
-async function loadOverview() {
+async function loadOverview(run = refreshRun) {
   try {
     const o = await api.overview();
+    if (run !== refreshRun) return null;
     state.markets = o.markets;
     state.fx = o.fx;
     state.phase = o.phase || null;
@@ -264,7 +270,7 @@ async function refresh({ silent = false, restart = false } = {}) {
 
   try {
     const prefs = store.getPrefs();
-    const overviewPromise = loadOverview();
+    const overviewPromise = loadOverview(run);
     const batches = codes.length ? [codes.slice(0, FIRST_WATCH_BATCH_SIZE)] : [];
     for (let i = FIRST_WATCH_BATCH_SIZE; i < codes.length; i += NEXT_WATCH_BATCH_SIZE) {
       batches.push(codes.slice(i, i + NEXT_WATCH_BATCH_SIZE));
@@ -272,11 +278,12 @@ async function refresh({ silent = false, restart = false } = {}) {
 
     const loaded = new Map(
       state.funds
-        .filter((f) => f?.code && f.estimate)
+        .filter((f) => f?.code && f.nav)
         .map((f) => [f.code, f]),
     );
     const errors = [];
     let loadedCount = 0;
+    let freshCount = 0;
 
     for (const batch of batches) {
       let data;
@@ -290,9 +297,21 @@ async function refresh({ silent = false, restart = false } = {}) {
         };
       }
       if (run !== refreshRun) return;
-      for (const fund of data.funds || []) loaded.set(fund.code, fund);
-      for (const code of batch) state.loadingCodes.delete(code);
-      errors.push(...(data.errors || []));
+      const returned = new Set();
+      for (const fund of data.funds || []) {
+        if (!batch.includes(fund?.code) || returned.has(fund.code)) continue;
+        returned.add(fund.code);
+        loaded.set(fund.code, fund);
+        freshCount++;
+      }
+      for (const code of batch) {
+        state.loadingCodes.delete(code);
+        if (returned.has(code)) continue;
+        const message = data.errors?.find((e) => e.code === code)?.message || '数据源未返回结果';
+        errors.push({ code, message });
+        const old = loaded.get(code);
+        loaded.set(code, { code, ...(old || {}), _cached: !!old?.nav, _loadError: message });
+      }
       if (data.markets) state.markets = data.markets;
       loadedCount += batch.length;
 
@@ -327,7 +346,7 @@ async function refresh({ silent = false, restart = false } = {}) {
 
     state.funds = watch.map((w) => loaded.get(w.code) || { code: w.code, name: w.name || w.code });
     state.error = data.errors?.length ? data.errors : null;
-    state.lastUpdated = Date.now();
+    if (freshCount) state.lastUpdated = Date.now();
     store.saveWatchSnapshot(state.funds);
     paintBoard();
 
@@ -337,13 +356,16 @@ async function refresh({ silent = false, restart = false } = {}) {
     }
     if (run !== refreshRun) return;
 
-    const bits = [`更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`];
-    bits.push(`${data.funds.length} 只基金`);
+    const bits = freshCount
+      ? [`更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`, `${freshCount} 只已更新`]
+      : ['本次没有获取到新数据'];
+    if (state.funds.some((f) => f._cached)) bits.push('保留上次净值');
     if (state.error?.length) bits.push(`${state.error.length} 只失败`);
     setText(el.foot, bits.join(' · '), null);
   } catch (err) {
     if (run !== refreshRun) return;
     state.error = codes.map((code) => ({ code, message: err.message }));
+    state.funds = state.funds.map((f) => ({ ...f, _cached: !!f.nav, _loadError: err.message }));
     setText(el.foot, `获取失败：${err.message}`, null);
     if (!silent) toast(`获取失败：${err.message}`);
   } finally {
@@ -377,7 +399,7 @@ async function loadDetail(code, { silent = false } = {}) {
     if (window.matchMedia('(max-width: 1020px)').matches) openDrawer(el.detail);
   } catch (err) {
     if (state.selected !== code || run !== detailRun) return;
-    if (!silent) {
+    if (!silent || state.detail?.fund?.code === code) {
       renderDetailError(el.detail, err.message, {
         onRetry: () => loadDetail(code), onClose: closeDetail,
       });
@@ -485,16 +507,17 @@ function exportCsv() {
   const lines = [head.join(',')];
   for (const f of funds) {
     const e = f.estimate || {};
+    const usable = !f._cached && fmt.hasUsableEstimate(e);
     lines.push([
       f.code, `"${String(f.name).replace(/"/g, '""')}"`,
       f.nav?.value ?? '', f.nav?.date ?? '',
-      fmt.isNum(e.changePct) ? e.changePct.toFixed(4) : '',
-      fmt.isNum(e.nav) ? e.nav.toFixed(4) : '',
+      usable ? e.changePct.toFixed(4) : '',
+      usable && fmt.isNum(e.nav) ? e.nav.toFixed(4) : '',
       e.equityPct ?? '', fmt.isNum(e.heldWeightPct) ? e.heldWeightPct.toFixed(2) : '',
       fmt.isNum(e.coveragePct) ? e.coveragePct.toFixed(1) : '',
-      fmt.isNum(e.priceContributionPct) ? e.priceContributionPct.toFixed(4) : '',
-      fmt.isNum(e.fxContributionPct) ? e.fxContributionPct.toFixed(4) : '',
-      e.state ?? '', e.confidence ?? '', f.reportDate ?? '',
+      usable && fmt.isNum(e.priceContributionPct) ? e.priceContributionPct.toFixed(4) : '',
+      usable && fmt.isNum(e.fxContributionPct) ? e.fxContributionPct.toFixed(4) : '',
+      f._cached ? '上次数据' : f._loadError ? '获取失败' : e.state ?? '', e.confidence ?? '', f.reportDate ?? '',
     ].join(','));
   }
   const blob = new Blob([`\uFEFF${lines.join('\n')}`], { type: 'text/csv;charset=utf-8' });

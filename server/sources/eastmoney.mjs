@@ -175,16 +175,19 @@ export async function fetchFundProfile(code, { includeHistory = false } = {}) {
       const bond = pick('债券');
       const cash = pick('现金');
       const net = alloc.series.find((s) => s.name?.includes('净资产'))?.data || [];
-      const n = stock.length;
-      assetAllocation = stock.map((s, i) => ({
-        stock: Number(s),
-        bond: Number(bond[i] ?? 0),
-        cash: Number(cash[i] ?? 0),
-        netAssets: Number(net[i] ?? 0),
+      const pctOrNull = (v) => {
+        if (v == null || (typeof v === 'string' && !v.trim())) return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : null;
+      };
+      assetAllocation = Array.from({ length: Math.max(stock.length, bond.length, cash.length, net.length) }, (_, i) => ({
+        stock: pctOrNull(stock[i]),
+        bond: pctOrNull(bond[i]),
+        cash: pctOrNull(cash[i]),
+        netAssets: pctOrNull(net[i]),
       }));
-      // 取最近一期有值的股票占净比
-      const last = [...stock].reverse().find((x) => Number.isFinite(Number(x)));
-      equityPct = Number.isFinite(Number(last)) ? Number(last) : null;
+      // 不从较早一期借用股票比例，避免把不同报告期拼在一起。
+      equityPct = assetAllocation.at(-1)?.stock ?? null;
     }
 
     const posRaw = parseJsonVar(v.Data_fundSharesPositions, []);

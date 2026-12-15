@@ -50,17 +50,26 @@ export function renderSkeleton(tbody, n) {
   for (const r of skeletonRows(n)) tbody.appendChild(r);
 }
 
-function flagsFor(fund) {
+function flagsFor(fund, markets) {
   const flags = [];
   const e = fund.estimate;
 
+  if (fund._cached) {
+    const when = fund.updatedAt ? fmt.relTime(fund.updatedAt) : '上次获取';
+    flags.push(h('span', { class: 'flag flag-warn', title: when }, '上次数据'));
+  }
+  if (fund._loadError) {
+    flags.push(h('span', { class: 'flag flag-muted', title: fund._loadError }, '刷新失败'));
+  }
   if (fund.reportStale) {
     flags.push(h('span', { class: 'flag flag-warn', title: `持仓报告期 ${fund.reportDate}` }, '持仓陈旧'));
   }
-  if (e && e.state === 'settled') {
+  if (e?.state === 'nodata') {
+    flags.push(h('span', { class: 'flag flag-muted' }, '暂无可用行情'));
+  } else if (e && e.state === 'settled') {
     flags.push(h('span', { class: 'flag flag-muted' }, '已结算'));
   } else if (e && e.state === 'pending') {
-    const waitingForQuote = (e.pending || []).some((p) => fund.markets?.[p.group]?.open);
+    const waitingForQuote = (e.pending || []).some((p) => p.marketOpen ?? (fund.markets || markets)?.[p.group]?.open);
     flags.push(h('span', { class: 'flag flag-muted' }, waitingForQuote ? '等待行情' : '待开盘'));
   } else if (e && e.state === 'partial') {
     flags.push(h('span', { class: 'flag flag-live' }, '部分'));
@@ -86,11 +95,11 @@ function updateEstCell(cell, active, e, waitingForQuote = false) {
     cell.dash.textContent = '—';
     return;
   }
-  if (waitingForQuote && e.state === 'pending') {
+  if (!fmt.hasUsableEstimate(e)) {
     cell.main.hidden = true;
     cell.nav.hidden = true;
     cell.dash.hidden = false;
-    cell.dash.textContent = '待行情';
+    cell.dash.textContent = waitingForQuote || e.state === 'pending' ? '待行情' : '—';
     return;
   }
   cell.main.hidden = false;
@@ -210,7 +219,7 @@ function updateRow(row, fund, handlers) {
   // 报告期、重仓只数这类信息在详情里已有，表上只留代码，保持紧凑
   setText(refs.metaEl, '');
 
-  const nextFlags = flagsFor(fund);
+  const nextFlags = flagsFor(fund, handlers.markets);
   const key = nextFlags.map((f) => f.textContent).join('|');
   if (refs.flagKey !== key) {
     refs.flagKey = key;
@@ -238,15 +247,15 @@ function updateRow(row, fund, handlers) {
   /* 只有当前美股阶段那一列有值；缺少当前交易日行情时明确等待行情 */
   const session = e?.session || 'gap';
   const waitingForQuote = e?.state === 'pending' &&
-    (e.pending || []).some((p) => fund.markets?.[p.group]?.open);
+    (e.pending || []).some((p) => p.marketOpen ?? (fund.markets || handlers.markets)?.[p.group]?.open);
   EST_COLUMNS.forEach((col, i) => {
-    updateEstCell(refs.cells[i], session === col.key, e, waitingForQuote);
-    setClass(refs.cells[i].td, 'is-active', session === col.key);
+    updateEstCell(refs.cells[i], session === col.key && !fund._cached, e, waitingForQuote);
+    setClass(refs.cells[i].td, 'is-active', session === col.key && !fund._cached);
   });
 
   /* 今日预估收益 */
   const positions = handlers.positions || loadPositions();
-  const pos = derivePosition(positions[fund.code], e);
+  const pos = derivePosition(positions[fund.code], fund._cached ? null : e);
   if (pos && pos.todayPnl !== null) {
     const pTone = fmt.signClass(pos.todayPnl);
     refs.tdPnl.hidden = false;

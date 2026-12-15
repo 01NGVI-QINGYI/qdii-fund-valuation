@@ -2,6 +2,12 @@
 
 const DASH = '—';
 
+/** Compatible with earlier API versions that emitted 0 for no data. */
+export function hasUsableEstimate(estimate) {
+  return isNum(estimate?.changePct) &&
+    (!estimate.state || estimate.state === 'full' || estimate.state === 'partial');
+}
+
 export function isNum(v) {
   return typeof v === 'number' && Number.isFinite(v);
 }

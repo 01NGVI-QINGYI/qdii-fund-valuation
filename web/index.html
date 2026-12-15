@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>美股基金估值宝 · QDII 持仓穿透估值</title>
-<meta name="description" content="基于定期报告持仓穿透的 QDII / 海外基金实时估值工作台。数据来自天天基金、腾讯财经、新浪财经。" />
+<meta name="description" content="基于定期报告持仓穿透的 QDII / 海外基金盘中参考估值工作台。数据来自天天基金、腾讯财经、新浪财经。" />
 <meta name="color-scheme" content="light dark" />
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314171C'/%3E%3Cpath d='M7 21.5l5.5-6 4.5 3.5L25 10' stroke='%23D89A4E' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='25' cy='10' r='2.6' fill='%23D89A4E'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="./css/base.css" />
@@ -167,15 +167,15 @@
 
     <p class="lead">天天基金自 2023 年起下线了官方盘中估值接口，本工具改用
       <b>定期报告持仓穿透</b> 自行推算：取基金最新披露的前十大重仓股，逐一匹配
-      实时行情，再按权重还原成基金净值的估算涨跌。</p>
+      最新可用行情（部分可能延迟），按持仓权重估算净值涨跌。估算结果不是基金公司公布的净值。</p>
 
     <h3>估值口径</h3>
     <pre class="formula">估算涨跌% = Σ(已交易持仓 wᵢ·pᵢ) × 股票占净比 / (Σw × 100)</pre>
     <ul class="notes">
-      <li><b>已交易</b>：该标的在基金上次公布净值之后又交易过。尚未开盘的市场贡献为 0，不会高估。</li>
+      <li><b>已交易</b>：只把符合当前估值口径的报价纳入计算。尚未开盘、未更新或缺失的行情不计入，不等于涨跌为 0。</li>
       <li><b>汇率</b>：QDII 净值以人民币计价，美元 / 港币 / 日元资产按 <code>(1+股价)(1+汇率)−1</code> 折算，可开关。</li>
-      <li><b>覆盖度</b>：已交易重仓权重 ÷ 已知重仓权重，越高说明结果越完整。</li>
-      <li><b>联接基金</b>：直接持股为 0，敞口按「非现金资产」还原。</li>
+      <li><b>覆盖度</b>：参与计算的重仓权重 ÷ 已披露重仓权重，不代表整个基金的覆盖率。</li>
+      <li><b>联接基金</b>：实际敞口可能来自目标基金，若穿透持仓不全，估值偏差会更大。</li>
       <li><b>覆盖市场</b>：美股、港股、日股、沪 / 深 / 北交所。</li>
       <li><b>美股时段</b>：已按 Nasdaq 23/5 安排加入隔夜盘（美东 21:00–次日 03:55），并保留盘前、常规盘和盘后时段；显示时间会自动换算到你当前的时区。</li>
     </ul>
@@ -184,9 +184,9 @@
     <ul class="notes">
       <li>基金档案、净值走势、股票仓位 — 天天基金 <code>pingzhongdata</code></li>
       <li>前十大重仓股 — 天天基金 <code>FundArchivesDatas</code>（季报口径）</li>
-      <li>美 / 港 / 日 / A 股 / 指数实时行情 — 腾讯财经 <code>qt.gtimg.cn</code></li>
+      <li>美 / 港 / 日 / A 股 / 指数行情（可能延迟） — 腾讯财经 <code>qt.gtimg.cn</code></li>
       <li>行情与汇率备用源 — 新浪财经 <code>hq.sinajs.cn</code>；东方财富 <code>push2delay</code> 兜底</li>
-      <li>夜盘估值以行情源实际返回的报价时间为准；若上游尚未更新到当前交易日，页面会显示「待行情」，不沿用旧报价估算。</li>
+      <li>夜盘估值以行情源实际返回的报价时间为准；若上游尚未更新到当前交易日，页面会显示「待行情」，不会把上次数据当成今日估值。</li>
     </ul>
 
     <h3>局限</h3>

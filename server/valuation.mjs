@@ -48,6 +48,12 @@ import { classifyCode, sessionGroup, MARKET_CURRENCY } from './lib/symbols.mjs';
 import { allMarketStatus, daysBetween, todayCn, usPhase, usTradeDate } from './lib/time.mjs';
 import { resolveQuotes, getCodeOverride } from './quotes.mjs';
 
+function usableNonCash(alloc) {
+  if (!Number.isFinite(alloc?.bond) || !Number.isFinite(alloc?.cash)) return null;
+  if (alloc.bond < 0 || alloc.cash < 0 || alloc.bond + alloc.cash > 100) return null;
+  return 100 - alloc.bond - alloc.cash;
+}
+
 /** 默认是否计入汇率影响。 */
 export const DEFAULT_INCLUDE_FX = true;
 
@@ -59,6 +65,10 @@ function buildRows(holdings, quoteMap, navDate, currentUsPhase) {
   const issues = [];
 
   for (const h of holdings) {
+    if (!Number.isFinite(h.weight) || h.weight <= 0) {
+      issues.push({ level: 'warn', scope: h.code, message: '持仓权重缺失或无效，未计入估算' });
+      continue;
+    }
     let target = classifyCode(h.code);
     // ISIN 这类代码在 resolveQuotes 里已按名称反查成真实标的（如 285A → 日股），
     // 这里取同一个结果，否则键对不上会永远显示"无行情"
@@ -66,18 +76,19 @@ function buildRows(holdings, quoteMap, navDate, currentUsPhase) {
     if (override) target = { ...target, market: override.market, code: override.code };
     if (!target) {
       issues.push({ level: 'warn', scope: h.code, message: `无法识别市场：${h.code} ${h.name}` });
-      continue;
     }
-    const q = quoteMap.get(`${target.market}:${target.code}`);
-    const group = sessionGroup(target.market);
-    const currency = MARKET_CURRENCY[target.market];
+    const market = target?.market ?? 'UNKNOWN';
+    const q = target ? quoteMap.get(`${market}:${target.code}`) : null;
+    const currency = MARKET_CURRENCY[market] ?? null;
+    const group = currency ? sessionGroup(market) : 'UNKNOWN';
 
-    const tradeDate = target.market === 'US'
+    const tradeDate = market === 'US'
       ? usTradeDate(q?.localDate, q?.localTime)
       : q?.localDate ?? null;
-    const belongsToCurrentUsSession = target.market !== 'US' || !currentUsPhase.open ||
+    const belongsToCurrentUsSession = market !== 'US' || !currentUsPhase.open ||
       tradeDate === currentUsPhase.tradingDayCn;
-    const fresh = !!(tradeDate && navDate && tradeDate > navDate && belongsToCurrentUsSession);
+    const usableQuote = !!q && q.valid !== false && Number.isFinite(q.changePct);
+    const fresh = !!(usableQuote && tradeDate && navDate && tradeDate > navDate && belongsToCurrentUsSession);
     const stale = !!(tradeDate && navDate && (tradeDate <= navDate || !belongsToCurrentUsSession));
 
     let status;
@@ -94,13 +105,13 @@ function buildRows(holdings, quoteMap, navDate, currentUsPhase) {
       weight: h.weight,
       shares: h.shares,
       value: h.value,
-      market: target.market,
+      market,
       sessionGroup: group,
       currency,
       price: q?.price ?? null,
       prevClose: q?.prevClose ?? null,
       change: q?.change ?? null,
-      changePct: Number.isFinite(q?.changePct) ? q.changePct : null,
+      changePct: usableQuote ? q.changePct : null,
       quoteAt: q?.quoteAt ?? null,
       localDate: q?.localDate ?? null,
       tradeDate,
@@ -126,21 +137,22 @@ function buildRows(holdings, quoteMap, navDate, currentUsPhase) {
  * @param {Map<string,object>} input.quoteMap
  * @param {{USD:object,HKD:object}} input.fx
  * @param {boolean} input.includeFx
+ * @param {Date} input.now 估值时点（默认当前，测试可固定）
  */
-export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = DEFAULT_INCLUDE_FX }) {
+export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = DEFAULT_INCLUDE_FX, now = new Date() }) {
   const navDate = profile.latestNav?.date ?? null;
-  const navValue = profile.latestNav?.nav ?? null;
-  const phase = usPhase();
+  const navValue = Number.isFinite(profile.latestNav?.nav) && profile.latestNav.nav > 0 ? profile.latestNav.nav : null;
+  const phase = usPhase(now);
   const { rows, issues } = buildRows(holdings?.holdings || [], quoteMap, navDate, phase);
 
-  const markets = allMarketStatus();
+  const markets = allMarketStatus(now);
 
   if (!rows.length) {
     // 分辨两种"没有持仓"：真的不投股票 vs 通过基金/ETF 间接持有但未披露穿透
     const alloc0 = profile.assetAllocation?.at(-1) || null;
     const stock0 = Number(profile.equityPct) || 0;
-    const nonCash0 = alloc0 ? Math.max(0, 100 - (alloc0.bond || 0) - (alloc0.cash || 0)) : 0;
-    const viaFund = stock0 < 5 && nonCash0 > 50;
+    const nonCash0 = usableNonCash(alloc0);
+    const viaFund = /联接|連接|feeder/i.test(profile.name || '') && stock0 < 5 && nonCash0 > 50;
 
     return {
       code: profile.code,
@@ -151,7 +163,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
       markets,
       fx,
       reportDate: holdings?.reportDate ?? null,
-      reportAgeDays: holdings?.reportDate ? daysBetween(todayCn(), holdings.reportDate) : null,
+      reportAgeDays: holdings?.reportDate ? daysBetween(todayCn(now), holdings.reportDate) : null,
       reportStale: false,
       period: holdings?.period ?? null,
       equityPct: profile.equityPct ?? null,
@@ -173,7 +185,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
               : '未能获取持仓明细，请稍后重试',
         },
       ],
-      updatedAt: new Date().toISOString(),
+      updatedAt: now.toISOString(),
     };
   }
 
@@ -187,16 +199,15 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
   //   3. 兜底：已知重仓合计
   const alloc = profile.assetAllocation?.at(-1) || null;
   const reportStock = Number.isFinite(profile.equityPct) ? profile.equityPct : null;
-  const bondPct = Number.isFinite(alloc?.bond) ? alloc.bond : 0;
-  const cashPct = Number.isFinite(alloc?.cash) ? alloc.cash : 0;
-  const nonCashPct = Math.max(0, 100 - bondPct - cashPct);
+  const nonCashPct = usableNonCash(alloc);
+  const knownFeeder = /联接|連接|feeder/i.test(profile.name || '');
 
   let equityPct;
   let equityBasis;
-  if (reportStock !== null && reportStock >= 5) {
+  if (reportStock !== null && reportStock >= 5 && reportStock <= 100) {
     equityPct = reportStock;
     equityBasis = 'report';
-  } else if (nonCashPct > 50) {
+  } else if (knownFeeder && nonCashPct > 50) {
     equityPct = Number(nonCashPct.toFixed(2));
     equityBasis = 'feeder';
     issues.push({
@@ -226,7 +237,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
   }
 
   // ---- 报告期新鲜度 ------------------------------------------------------
-  const reportAgeDays = holdings?.reportDate ? daysBetween(todayCn(), holdings.reportDate) : null;
+  const reportAgeDays = holdings?.reportDate ? daysBetween(todayCn(now), holdings.reportDate) : null;
   const reportStale = reportAgeDays !== null && reportAgeDays > 120;
   if (reportStale) {
     issues.push({
@@ -244,6 +255,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
     return Number.isFinite(f?.changePct) ? f.changePct : 0;
   };
 
+  const missingFx = new Set();
   const scale = W_known > 0 ? equityPct / (W_known * 100) : 0; // 权重 -> 净值百分点
 
   let W_fresh = 0;
@@ -258,8 +270,11 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
       r.adjustedChangePct = null;
       continue;
     }
+    if (includeFx && r.currency && r.currency !== 'CNY' && !Number.isFinite(fx?.[r.currency]?.changePct)) {
+      missingFx.add(r.currency);
+    }
     const f = fxPct(r.currency);
-    const adjusted = ((1 + r.changePct / 100) * (1 + f / 100) - 1) * 100;
+    const adjusted = r.changePct + f + r.changePct * f / 100;
 
     r.adjustedChangePct = adjusted;
     r.fxContributionPct = (adjusted - r.changePct) * r.weight * scale;
@@ -272,7 +287,12 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
   }
 
   const coverage = W_known > 0 ? W_fresh / W_known : 0;
-  const estimatePct = sumConfirmed;
+  const estimatePct = W_fresh > 0 && navValue !== null ? sumConfirmed : null;
+  if (missingFx.size) issues.push({
+    level: 'warn',
+    scope: 'fx',
+    message: `以下币种缺少可用汇率涨跌，估算未计入其汇率影响：${[...missingFx].join('、')}`,
+  });
   const priceContributionPct = sumPrice * scale;
   const fxContributionPct = sumFx * scale;
 
@@ -296,14 +316,14 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
   // settled：净值已经是今天的，所有持仓都已包含在净值里，今日没有可估空间
   // closed ：待交易的持仓市场全都休市（周末 / 节假日），今天不会再有变化
   // pending：确实还没开盘，稍后会有数据
-  const navIsToday = navDate === todayCn();
+  const navIsToday = navDate === todayCn(now);
   const isWeekend = markets.weekday === 0 || markets.weekday === 6;
   const allPendingClosed =
     pendingByGroup.size === 0 ||
     [...pendingByGroup.keys()].every((g) => !markets[g]?.open);
 
   let state;
-  if (rows.every((r) => r.status === 'missing' || r.status === 'suspended')) state = 'nodata';
+  if (!navDate || navValue === null || rows.every((r) => r.status === 'missing' || r.status === 'suspended')) state = 'nodata';
   else if (coverage > 0) state = coverage < 0.999 ? 'partial' : 'full';
   else if (navIsToday || (isWeekend && allPendingClosed)) state = 'settled';
   else state = 'pending';
@@ -311,7 +331,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
   // ---- 置信度 ------------------------------------------------------------
   let confidence = 'low';
   if (state === 'settled' || state === 'nodata') confidence = 'none';
-  else if (reportStale) confidence = 'low';
+  else if (reportStale || missingFx.size || equityBasis !== 'report') confidence = 'low';
   else if (coverage >= 0.85 && W_known >= 15) confidence = 'high';
   else if (coverage >= 0.45 && W_known >= 8) confidence = 'medium';
 
@@ -327,7 +347,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
         .join('、')}${noQuote.length > 3 ? ' 等' : ''}）`,
     });
   }
-  if (navDate && daysBetween(todayCn(), navDate) > 7) {
+  if (navDate && daysBetween(todayCn(now), navDate) > 7) {
     issues.push({
       level: 'warn',
       scope: 'nav',
@@ -347,10 +367,11 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
     },
     estimate: {
       changePct: estimatePct,
-      nav: Number.isFinite(navValue) ? navValue * (1 + estimatePct / 100) : null,
+      nav: Number.isFinite(estimatePct) ? navValue * (1 + estimatePct / 100) : null,
       confirmedPct: estimatePct,
-      priceContributionPct,
-      fxContributionPct,
+      priceContributionPct: estimatePct === null ? null : priceContributionPct,
+      fxContributionPct: estimatePct === null ? null : fxContributionPct,
+      missingFx: [...missingFx],
       freshAvgPct,
       coveragePct: coverage * 100,
       heldWeightPct: W_known,
@@ -365,7 +386,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
       session: phase.phase,
       sessionLabel: phase.label,
       sessionWindow: phase.window,
-      pending: [...pendingByGroup.values()],
+      pending: [...pendingByGroup.values()].map((p) => ({ ...p, marketOpen: !!markets[p.group]?.open })),
     },
     holdings: rowsSorted,
     markets,
@@ -378,7 +399,7 @@ export function computeValuation({ profile, holdings, quoteMap, fx, includeFx = 
     assetAllocation: profile.assetAllocation?.at(-1) || null,
     navHistory: profile.navHistory || [],
     returns: profile.returns || null,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now.toISOString(),
     issues,
   };
 }

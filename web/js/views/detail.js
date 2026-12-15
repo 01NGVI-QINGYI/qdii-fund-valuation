@@ -174,7 +174,7 @@ function updatePositionCard(refs, fund, estimate) {
 
   const bits = [];
   if (stored?.updatedAt) bits.push(`保存于 ${fmt.relTime(new Date(stored.updatedAt).toISOString())}`);
-  if (Number.isFinite(pos.amount) && !fmt.isNum(estimate?.changePct)) bits.push('无估值，无法预估今日');
+  if (Number.isFinite(pos.amount) && !fmt.hasUsableEstimate(estimate)) bits.push('无估值，无法预估今日');
   setText(p.savedNote, bits.join(' · ') || '已保存', null);
 }
 
@@ -302,7 +302,7 @@ function build(root, fund, handlers) {
   return {
     code: fund.code,
     refs: {
-      mkBadges, dtMeta, heroLabel, heroSign, heroVal, heroNum, heroSub, gFill, gVal, gCap,
+      mkBadges, dtMeta, heroLabel, heroSign, heroVal, heroUnit, heroNum, heroSub, gFill, gVal, gCap,
       factVals, intradayBox, intradayNote, navBox, navNote,
       holdBody, holdSrc, fxStrip, issuesBox, foot, holdCard,
       pos: refs.pos,
@@ -452,24 +452,23 @@ function updateFx(refs, payload) {
 
   if (!includeFx) {
     refs.fxStrip.appendChild(h('em', { class: 'fx-off' }, '汇率影响未计入'));
-  } else if (e && fmt.isNum(e.fxContributionPct)) {
+  } else if (fmt.hasUsableEstimate(e) && fmt.isNum(e.fxContributionPct)) {
     const tone = fmt.signClass(e.fxContributionPct);
     refs.fxStrip.appendChild(h('span', { class: 'fx-item' }, [
       h('span', { class: 'faint' }, '汇率贡献'),
-      h('span', { class: tone }, `${e.fxContributionPct > 0 ? '+' : '-'}${Math.abs(e.fxContributionPct).toFixed(3)}%`),
+      h('span', { class: tone }, fmt.pct(e.fxContributionPct, 3)),
     ]));
   }
 
   if (markets) {
     const pending = e?.pending || [];
     if (pending.length) {
-      // 市场开着却没算进去，说明这一场已经含在最新净值里了；
-      // 市场关着才是真的"还没开盘"。两者说法不能混。
-      const open = pending.filter((p) => markets[p.group]?.open).map((p) => fmt.groupLabel(p.group));
-      const closed = pending.filter((p) => !markets[p.group]?.open).map((p) => fmt.groupLabel(p.group));
+      const marketOpen = (p) => p.marketOpen ?? markets[p.group]?.open;
+      const open = pending.filter(marketOpen).map((p) => fmt.groupLabel(p.group));
+      const closed = pending.filter((p) => !marketOpen(p)).map((p) => fmt.groupLabel(p.group));
       const parts = [];
-      if (open.length) parts.push(`${open.join('、')} 已含在最新净值内`);
-      if (closed.length) parts.push(`${closed.join('、')} 尚未开盘`);
+      if (open.length) parts.push(open.join('、') + ' 未取得适用报价');
+      if (closed.length) parts.push(closed.join('、') + ' 无新报价');
       refs.fxStrip.appendChild(h('span', { class: 'fx-note' },
         `${parts.join('；')}，暂不计入`));
     }
@@ -590,7 +589,8 @@ export function renderDetail(root, payload, handlers) {
   }
 
   /* 主数值 */
-  const tone = e ? fmt.signClass(e.changePct) : 'flat';
+  const hasEstimate = fmt.hasUsableEstimate(e);
+  const tone = hasEstimate ? fmt.signClass(e.changePct) : 'flat';
   const heroLabels = {
     overnight: '夜盘估算涨跌',
     pre: '盘前估算涨跌',
@@ -598,7 +598,8 @@ export function renderDetail(root, payload, handlers) {
     after: '盘后估算涨跌',
   };
   setText(refs.heroLabel, heroLabels[e?.session] || '当前阶段估算涨跌', null);
-  if (e) {
+  refs.heroUnit.hidden = !hasEstimate;
+  if (hasEstimate) {
     setClass(refs.heroNum, 'up', tone === 'up');
     setClass(refs.heroNum, 'down', tone === 'down');
     setClass(refs.heroNum, 'flat', tone === 'flat');
@@ -606,6 +607,7 @@ export function renderDetail(root, payload, handlers) {
     setText(refs.heroSign, e.changePct > 0 ? '+' : e.changePct < 0 ? '-' : '', null);
     built.lastTone = tone;
   } else {
+    for (const cls of ['up', 'down', 'flat']) setClass(refs.heroNum, cls, cls === 'flat');
     setText(refs.heroVal, '—', null);
     setText(refs.heroSign, '', null);
   }
@@ -614,9 +616,9 @@ export function renderDetail(root, payload, handlers) {
   clear(refs.heroSub);
   if (e) {
     const waitingForQuote = e.state === 'pending' &&
-      (e.pending || []).some((p) => fund.markets?.[p.group]?.open);
+      (e.pending || []).some((p) => p.marketOpen ?? fund.markets?.[p.group]?.open);
     refs.heroSub.append(
-      h('span', {}, ['估算净值 ', h('b', {}, fmt.nav(e.nav))]),
+      h('span', {}, ['估算净值 ', h('b', {}, hasEstimate ? fmt.nav(e.nav) : '—')]),
       h('span', { class: 'sep' }, '·'),
       h('span', {}, ['最新净值 ', h('b', {}, fmt.nav(fund.nav.value)), ` (${fund.nav.date || '—'})`]),
       h('span', { class: 'sep' }, '·'),
@@ -634,7 +636,7 @@ export function renderDetail(root, payload, handlers) {
   refs.gFill.setAttribute('stroke-dashoffset', String(built.CIRC * (1 - cov / 100)));
   refs.gFill.setAttribute('stroke', cov >= 85 ? 'var(--accent)' : cov > 0 ? 'var(--warn)' : 'var(--line-strong)');
   setText(refs.gVal, `${Math.round(cov)}%`, null);
-  setText(refs.gCap, e ? `覆盖 ${fmt.confidenceLabel(e.confidence).text}` : '覆盖度', null);
+  setText(refs.gCap, '已披露重仓覆盖', null);
 
   /* 指标 */
   const setFact = (k, main, sub) => {

@@ -90,10 +90,10 @@ export function sessions(date = new Date()) {
       [9 * 60 + 30, 12 * 60],
       [13 * 60, 16 * 60],
     ],
-    // 东京 09:00–11:30 / 12:30–15:00 JST，日本比北京早 1 小时
+    // 东京 09:00–11:30 / 12:30–15:30 JST，日本比北京早 1 小时
     JP: [
       [8 * 60, 10 * 60 + 30],
-      [11 * 60 + 30, 14 * 60],
+      [11 * 60 + 30, 14 * 60 + 30],
     ],
     US: [
       [us.nightStart, us.nightEnd],
@@ -343,10 +343,10 @@ export function marketStatus(market, date = new Date()) {
   const SESSION_TEXT = {
     CN: '09:30 – 11:30 / 13:00 – 15:00',
     HK: '09:30 – 12:00 / 13:00 – 16:00',
-    JP: '08:00 – 10:30 / 11:30 – 14:00',
+    JP: '08:00 – 10:30 / 11:30 – 14:30',
   };
   // 只有两段时给一个"首开 – 末收"的紧凑描述，方便放进窄条
-  const SHORT = { CN: '09:30–15:00', HK: '09:30–16:00', JP: '08:00–14:00' };
+  const SHORT = { CN: '09:30–15:00', HK: '09:30–16:00', JP: '08:00–14:30' };
   const prog = sessionProgress(market, date);
   return {
     market,

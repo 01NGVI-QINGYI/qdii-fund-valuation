@@ -161,16 +161,16 @@ console.log('\n[6] 内置基金池代码核对');
 
   const norm = (x) => String(x || '').replace(/[（）()\s\-—·]/g, '')
     .replace(/人民币|发起式|股票|混合|指数|QDII|LOF/g, '');
-  const bad = [];
+  const mismatches = [];
   for (const r of res) {
     if (!r) continue;
-    if (!r.real) { bad.push(`${r.code} 取不到档案`); continue; }
+    if (!r.real) { mismatches.push(`${r.code} 取不到档案`); continue; }
     const scope = Math.min(2, norm(r.short).length);
     if (!norm(r.real).includes(norm(r.short).slice(0, scope))) {
-      bad.push(`${r.code} 期望「${r.short}」实际「${r.real}」`);
+      mismatches.push(`${r.code} 期望「${r.short}」实际「${r.real}」`);
     }
   }
-  if (bad.length) bad(`内置基金池 ${items.length} 个代码`, bad.join(' / '));
+  if (mismatches.length) bad(`内置基金池 ${items.length} 个代码`, mismatches.join(' / '));
   else ok(`内置基金池 ${items.length} 个代码`, `${FUND_CATALOG.length} 只基金，全部与交易所名称一致`);
 }
 
@@ -189,6 +189,7 @@ console.log('\n[7] 估值引擎');
       const v = computeValuation({ profile, holdings, quoteMap, fx, includeFx: true });
       const e = v.estimate;
       if (!e) throw new Error(`无估值：${v.issues.map((i) => i.message).join('；')}`);
+      if (e.changePct === null && ['pending','settled','nodata'].includes(e.state)) return '当前无可用估值：' + e.state;
       if (!Number.isFinite(e.changePct)) throw new Error('估算涨跌不是数字');
       const warn = e.confidence === 'low' ? ' \x1b[33m(低置信)\x1b[0m' : '';
       return `${e.changePct >= 0 ? '+' : ''}${e.changePct.toFixed(3)}% → 估算净值 ${e.nav?.toFixed(4)} · 状态 ${e.state} · 覆盖 ${e.coveragePct.toFixed(0)}% · 仓位 ${e.equityPct}% (${e.equityBasis}) · 价 ${e.priceContributionPct.toFixed(3)} / 汇 ${e.fxContributionPct.toFixed(3)}${warn}`;
