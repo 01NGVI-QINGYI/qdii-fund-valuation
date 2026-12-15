@@ -260,11 +260,11 @@ function build(root, fund, handlers) {
   ]);
 
   /* 持仓 */
-  const holdBody = h('tbody');
+  const holdBody = h('tbody', { role: 'rowgroup' });
   const holdSrc = h('span', { class: 'src' }, '');
   const holdCard = h('div', { class: 'hold-card' }, [
-    h('div', { class: 'hold-head' }, [h('h3', {}, '前十大重仓穿透'), holdSrc]),
-    h('table', { class: 'hold-table' }, [
+    h('div', { class: 'hold-head' }, [h('h3', { id: 'hold-title' }, '前十大重仓穿透'), holdSrc]),
+    h('table', { class: 'hold-table', role: 'table', 'aria-labelledby': 'hold-title' }, [
       // 固定列宽：面板只有 ~420px，不给 colgroup 的话「贡献」列会被挤出容器
       h('colgroup', {}, [
         h('col', { class: 'col-name' }),
@@ -273,12 +273,12 @@ function build(root, fund, handlers) {
         h('col', { class: 'col-chg' }),
         h('col', { class: 'col-contrib' }),
       ]),
-      h('thead', {}, h('tr', {}, [
-        h('th', { class: 't-name' }, '标的'),
-        h('th', {}, '权重'),
-        h('th', {}, '现价'),
-        h('th', {}, '涨跌'),
-        h('th', {}, '贡献'),
+      h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' }, [
+        h('th', { class: 't-name', scope: 'col', role: 'columnheader' }, '标的'),
+        h('th', { scope: 'col', role: 'columnheader' }, '权重'),
+        h('th', { scope: 'col', role: 'columnheader' }, '现价'),
+        h('th', { scope: 'col', role: 'columnheader' }, '涨跌'),
+        h('th', { scope: 'col', role: 'columnheader' }, '贡献'),
       ])),
       holdBody,
     ]),
@@ -372,7 +372,7 @@ function updateHoldings(refs, fund) {
 
   if (!rows.length) {
     refs.holdBody.appendChild(
-      h('tr', {}, h('td', { colspan: 5, style: { textAlign: 'center', color: 'var(--faint)', padding: '16px', fontFamily: 'var(--font)' } },
+      h('tr', { role: 'row' }, h('td', { colspan: 5, role: 'cell', class: 'hold-empty', style: { textAlign: 'center', color: 'var(--faint)', padding: '16px', fontFamily: 'var(--font)' } },
         '暂无股票持仓明细')),
     );
     setText(refs.holdSrc, '', null);
@@ -381,10 +381,17 @@ function updateHoldings(refs, fund) {
 
   const maxAbs = Math.max(...rows.map((r) => Math.abs(r.contributionPct || 0)), 0.001);
 
+  const metric = (label, value, className = '') => h('td', {
+    class: 'h-metric ' + className, role: 'cell',
+  }, [
+    h('span', { class: 'h-mobile-label', 'aria-hidden': 'true' }, label),
+    h('span', { class: 'h-metric-value' }, value),
+  ]);
   for (const r of rows) {
     const statusText = holdingStatusText(r, fund.markets);
     const tone = fmt.signClass(r.changePct);
-    const cAbs = Math.abs(r.contributionPct || 0);
+    const hasContribution = r.status === 'fresh' && fmt.isNum(r.contributionPct);
+    const cAbs = hasContribution ? Math.abs(r.contributionPct) : 0;
     const barW = Math.max(1, (cAbs / maxAbs) * 14);
     const bar = h('div', { class: 'contrib-bar' });
     if (cAbs > 0.0005) {
@@ -394,30 +401,37 @@ function updateHoldings(refs, fund) {
       }));
     }
 
-    const nameCell = h('td', {}, [
+    const nameCell = h('td', { class: 'h-identity', role: 'cell' }, [
       h('div', { class: 'h-name' }, [
         h('span', { class: `h-mkt m-${r.market}` }, fmt.marketLabel(r.market)),
         h('span', { class: 'h-title' }, r.name),
         h('span', { class: `h-st ${r.status}`, title: statusText }),
       ]),
-      h('span', { class: 'h-code' }, r.code),
+      h('div', { class: 'h-meta' }, [
+        h('span', { class: 'h-code' }, r.code),
+        statusText ? h('span', { class: 'h-status-text' }, statusText) : null,
+      ]),
     ]);
 
     refs.holdBody.appendChild(h('tr', {
+      role: 'row',
       class: r.status !== 'fresh' ? 'is-pending' : '',
       title: r.quoteAt
         ? `${statusText} · 行情 ${r.quoteAt}${r.tradeDate && r.tradeDate !== r.localDate ? ` · Nasdaq 交易日 ${r.tradeDate}` : ''}${r.provider ? ` · ${r.provider}` : ''}`
         : statusText,
     }, [
       nameCell,
-      h('td', {}, `${r.weight.toFixed(2)}%`),
-      h('td', {}, r.price === null ? '—' : r.price.toFixed(2)),
-      h('td', { class: tone }, fmt.pct(r.changePct)),
-      h('td', { class: 'c-contrib' }, h('div', { class: 'contrib' }, [
-        h('span', { class: tone },
-          r.contributionPct ? `${r.contributionPct > 0 ? '+' : '-'}${cAbs.toFixed(3)}%` : '0.000%'),
-        bar,
-      ])),
+      metric('权重', fmt.pctPlain(r.weight)),
+      metric('现价' + (r.currency ? ' · ' + r.currency : ''), fmt.isNum(r.price) ? fmt.num(r.price, 2) : '—'),
+      metric('涨跌', fmt.pct(r.changePct), tone),
+      h('td', { class: 'c-contrib h-metric', role: 'cell' }, [
+        h('span', { class: 'h-mobile-label', 'aria-hidden': 'true' }, '估值贡献'),
+        h('div', { class: 'contrib' }, [
+          h('span', { class: hasContribution ? fmt.signClass(r.contributionPct) : 'faint' },
+            hasContribution ? fmt.pct(r.contributionPct, 3) : '—'),
+          bar,
+        ]),
+      ]),
     ]));
   }
 

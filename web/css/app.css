@@ -1197,3 +1197,41 @@
 @media (prefers-reduced-motion: reduce) {
   .topbar, .detail { transition: none !important; }
 }
+
+/* Reported holdings: each instrument becomes a full-width row on small screens. */
+.h-mobile-label, .h-status-text { display: none; }
+@media (max-width: 720px) {
+  .hold-head { align-items: flex-start; flex-wrap: wrap; gap: 3px 10px; padding: 10px 12px; }
+  .hold-head h3 { font-size: 13px; }
+  .hold-head .src { min-width: 0; overflow-wrap: anywhere; }
+  .hold-table, .hold-table tbody { display: block; width: 100%; }
+  .hold-table colgroup { display: none; }
+  .hold-table thead {
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .hold-table tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 12px;
+    padding: 10px 12px 11px;
+  }
+  .hold-table tbody tr.is-pending { opacity: 1; }
+  .hold-table td, .hold-table td:first-child, .hold-table td.c-contrib {
+    padding: 0; text-align: left; overflow: visible; min-width: 0;
+  }
+  .hold-table :is(.h-identity, .hold-empty) { grid-column: 1 / -1; }
+  .h-name { align-items: flex-start; gap: 6px; font-size: 13px; line-height: 1.45; }
+  .h-title { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+  .h-mkt { margin-top: 2px; }
+  .h-name .h-st { display: none; }
+  .h-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 2px 0; min-width: 0; }
+  .h-code { overflow-wrap: anywhere; }
+  .h-status-text { display: inline; color: var(--muted); font-size: 10px; }
+  .h-mobile-label { display: block; color: var(--muted); font-family: var(--font); font-size: 10px; }
+  .h-metric-value, .hold-table .contrib > span { display: block; font-size: 13px; overflow-wrap: anywhere; white-space: normal; }
+  .hold-table .contrib { display: block; }
+  .hold-table .contrib > span { text-align: left; }
+  .hold-table .contrib-bar { display: none; }
+}
+@media (min-width: 520px) and (max-width: 720px) {
+  .hold-table tbody tr { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
