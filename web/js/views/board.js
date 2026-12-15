@@ -176,19 +176,23 @@ function buildRow(fund, handlers) {
   const cells = EST_COLUMNS.map(() => estCell());
   cells.forEach((c, i) => { c.td.dataset.col = EST_COLUMNS[i].key; });
 
+  const mobileValue = h('b', { class: 'mobile-est-val num' }, '—');
+  const mobileLabel = h('span', { class: 'mobile-est-label' }, '');
+  const mobileEst = h('td', { class: 'c-num c-mobile-est' }, [mobileValue, mobileLabel]);
+
   /* 今日预估收益（仅在有录入持仓时显示） */
   const pnlEl = h('span', { class: 'est-pnl' });
   const pnlSubEl = h('span', { class: 'pnl-sub' });
   const tdPnl = h('td', { class: 'c-num c-pnl' }, [pnlEl, pnlSubEl]);
 
-  tr.append(tdStar, tdFund, ...retEls.map((r) => r.td), tdNav, ...cells.map((c) => c.td), tdPnl);
+  tr.append(tdStar, tdFund, ...retEls.map((r) => r.td), tdNav, ...cells.map((c) => c.td), mobileEst, tdPnl);
   tr.addEventListener('click', () => handlers.onSelect(fund.code));
 
   return {
     tr,
     refs: {
       star, nameEl, flagBox, metaEl, retEls, navEl, navDateEl,
-      cells, tdPnl, pnlEl, pnlSubEl,
+      cells, mobileValue, mobileLabel, tdPnl, pnlEl, pnlSubEl,
     },
     fund,
   };
@@ -252,6 +256,12 @@ function updateRow(row, fund, handlers) {
     updateEstCell(refs.cells[i], session === col.key && !fund._cached, e, waitingForQuote);
     setClass(refs.cells[i].td, 'is-active', session === col.key && !fund._cached);
   });
+
+  const showMobile = !fund._cached && fmt.hasUsableEstimate(e);
+  setText(refs.mobileValue, showMobile ? fmt.pct(e.changePct) : '—', null);
+  refs.mobileValue.className = 'mobile-est-val num' + (showMobile ? ' ' + fmt.signClass(e.changePct) : '');
+  const mobilePhase = showMobile ? EST_COLUMNS.find((col) => col.key === session)?.phase || '' : '';
+  setText(refs.mobileLabel, mobilePhase, null);
 
   /* 今日预估收益 */
   const positions = handlers.positions || loadPositions();

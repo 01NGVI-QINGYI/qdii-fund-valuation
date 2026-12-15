@@ -443,6 +443,7 @@ function applyHash() {
     loadDetail(code);
   } else if (state.selected) {
     state.selected = null;
+    closeDrawer(el.detail);
     renderPlaceholder(el.detail);
     paintBoard();
   }
@@ -541,6 +542,11 @@ function bindKeys(search) {
       search.focus();
       return;
     }
+    if (ev.key === 'Escape' && el.detail.classList.contains('is-open')) {
+      ev.preventDefault();
+      closeDetail();
+      return;
+    }
     if (typing) return;
 
     if (ev.key === 'r' || ev.key === 'R') {
@@ -568,6 +574,42 @@ function moveSelection(delta) {
   selectFund(funds[next].code);
   const row = el.gridBody.querySelector(`tr[data-code="${funds[next].code}"]`);
   row?.scrollIntoView({ block: 'nearest', behavior: prefersReducedMotion() ? 'instant' : 'smooth' });
+}
+
+/* On small screens only the search bar floats; scroll down hides it,
+   scroll up brings it back. Leave it visible while the user is typing. */
+function bindMobileScroll() {
+  const mobileBar = window.matchMedia('(max-width: 720px)');
+  const bar = $('.topbar');
+  const root = document.documentElement;
+  let anchor = Math.max(0, window.scrollY);
+  let queued = false;
+  let direction = 0;
+  let prior = anchor;
+  function setVisible() {
+    anchor = prior = Math.max(0, window.scrollY);
+    direction = 0;
+    root.classList.remove('mobile-bar-hidden');
+  }
+  function update() {
+    queued = false;
+    if (!mobileBar.matches || root.classList.contains('detail-open') || bar.contains(document.activeElement)) {
+      setVisible();
+      return;
+    }
+    const y = Math.max(0, window.scrollY);
+    if (y < 64) { setVisible(); return; }
+    const delta = Math.sign(y - prior);
+    if (delta && delta !== direction) { direction = delta; anchor = prior; }
+    if (y - anchor >= 16) root.classList.add('mobile-bar-hidden');
+    if (anchor - y >= 10) root.classList.remove('mobile-bar-hidden');
+    prior = y;
+  }
+  window.addEventListener('scroll', () => {
+    if (!queued) { queued = true; requestAnimationFrame(update); }
+  }, { passive: true });
+  mobileBar.addEventListener('change', setVisible);
+  bar.addEventListener('focusin', setVisible);
 }
 
 /* ── 启动 ───────────────────────────────────────────────────────────── */
@@ -642,10 +684,14 @@ function init() {
 
   bindControls();
   bindKeys(search);
+  bindMobileScroll();
 
   renderPlaceholder(el.detail);
   const mobile = window.matchMedia('(max-width: 1020px)');
-  const syncDetailAccess = () => { el.detail.inert = mobile.matches && !el.detail.classList.contains('is-open'); };
+  const syncDetailAccess = () => {
+    if (mobile.matches && state.selected) openDrawer(el.detail);
+    else closeDrawer(el.detail);
+  };
   mobile.addEventListener('change', syncDetailAccess);
   syncDetailAccess();
   startClock();

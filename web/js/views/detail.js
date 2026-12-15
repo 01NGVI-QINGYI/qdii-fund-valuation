@@ -662,11 +662,44 @@ export function renderDetail(root, payload, handlers) {
   updateFoot(refs, fund);
 }
 
+const drawerMedia = () => window.matchMedia('(max-width: 1020px)');
+let drawerScroll = null;
+let background = [];
+
 export function openDrawer(root) {
+  if (!drawerMedia().matches) return;
+  const firstOpen = !root.classList.contains('is-open');
+  if (drawerScroll === null) {
+    drawerScroll = window.scrollY;
+    document.body.style.setProperty('--drawer-offset', -drawerScroll + 'px');
+    document.documentElement.classList.add('detail-open');
+    background = [...document.querySelectorAll('.topbar, .ribbon, .board')]
+      .map((node) => [node, node.inert]);
+    for (const [node] of background) node.inert = true;
+  }
   root.inert = false;
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-modal', 'true');
   root.classList.add('is-open');
+  if (firstOpen || document.activeElement === document.body) {
+    root.tabIndex = -1;
+    (root.querySelector('.dt-close') || root).focus({ preventScroll: true });
+  }
 }
+
 export function closeDrawer(root) {
   root.classList.remove('is-open');
-  root.inert = window.matchMedia('(max-width: 1020px)').matches;
+  root.inert = drawerMedia().matches;
+  root.removeAttribute('role');
+  root.removeAttribute('aria-modal');
+  root.removeAttribute('tabindex');
+  if (drawerScroll !== null) {
+    const restore = drawerScroll;
+    drawerScroll = null;
+    document.documentElement.classList.remove('detail-open');
+    document.body.style.removeProperty('--drawer-offset');
+    for (const [node, earlier] of background) node.inert = earlier;
+    background = [];
+    window.scrollTo({ top: restore, behavior: 'instant' });
+  }
 }

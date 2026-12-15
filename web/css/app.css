@@ -1115,3 +1115,85 @@
   .load-orbit { animation: none; }
   .detail { transition-delay: 0s; }
 }
+
+/* Mobile board: give fund names room rather than shrinking desktop columns. */
+.grid :is(col.col-mobile-est, th.c-mobile-est, td.c-mobile-est) { display: none; }
+@media (max-width: 1020px) {
+  html.detail-open { overflow: hidden; overscroll-behavior: none; }
+  html.detail-open body {
+    position: fixed; top: var(--drawer-offset, 0px); left: 0; right: 0; width: 100%;
+    overflow: hidden;
+  }
+  .detail {
+    inset: 0 0 auto auto;
+    width: min(620px, 100%);
+    height: 100vh;
+    height: 100dvh;
+    padding: 0 max(12px, env(safe-area-inset-right)) max(20px, calc(env(safe-area-inset-bottom) + 12px)) max(12px, env(safe-area-inset-left));
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+    scroll-padding-top: calc(env(safe-area-inset-top) + 66px);
+  }
+  .detail > .dt-head {
+    position: sticky; top: 0; z-index: 4;
+    margin: 0 calc(-1 * max(12px, env(safe-area-inset-right))) 10px calc(-1 * max(12px, env(safe-area-inset-left)));
+    padding: calc(env(safe-area-inset-top) + 5px) max(12px, env(safe-area-inset-right)) 7px max(12px, env(safe-area-inset-left));
+    border-bottom: 1px solid var(--line);
+    background: var(--surface-2);
+  }
+  .detail .dt-title-row { align-items: center; }
+  .detail .dt-name { min-width: 0; overflow-wrap: anywhere; }
+  .detail .dt-meta { margin-top: 0; }
+  .detail .dt-close { flex: none; width: 44px; height: 44px; }
+  .detail input, .picker-bar input { font-size: 16px; }
+  .modal {
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+  .modal-card { max-height: 88vh; max-height: min(88dvh, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 20px)); overscroll-behavior: contain; }
+  .modal-x { width: 40px; height: 40px; top: 5px; right: 6px; }
+  .modal-card h2 { padding-right: 28px; }
+  .picker-bar input { min-width: 0; }
+  .toast { bottom: max(14px, calc(env(safe-area-inset-bottom) + 10px)); max-width: calc(100vw - 24px); }
+}
+@media (max-width: 720px) {
+  .topbar {
+    height: calc(var(--topbar-h) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
+    gap: 7px;
+    transition: transform .22s var(--ease), background-color var(--motion-state) var(--ease);
+  }
+  .mobile-bar-hidden .topbar:not(:focus-within) { transform: translateY(-105%); pointer-events: none; }
+  .topbar .search { min-width: 0; }
+  #search-input { font-size: 16px; height: 38px; padding-right: 7px; }
+  .topbar-actions { gap: 0; }
+  .topbar-actions .icon-btn { width: clamp(33px, 9.5vw, 44px); height: 42px; }
+  .search-results { max-height: min(380px, 54dvh); overscroll-behavior: contain; }
+  .ribbon { position: static; }
+  .grid thead th { position: static; letter-spacing: 0; }
+  .grid :is(col.col-est, col.col-pnl, .c-est, .c-pnl) { display: none; }
+  .grid col.col-nav { display: table-column; width: clamp(60px, 18vw, 92px); }
+  .grid :is(th.c-nav, td.c-nav, th.c-mobile-est, td.c-mobile-est) { display: table-cell; }
+  .grid col.col-mobile-est { display: table-column; width: clamp(61px, 18vw, 95px); }
+  .grid col.col-star { width: 36px; }
+  .grid th.c-star, .grid td.c-star { padding-left: 1px; }
+  .grid td { padding-block: 8px; }
+  .grid td.c-fund { padding-inline: 4px; }
+  .grid .star { width: 34px; height: 42px; }
+  .grid .fund-cell, .grid .fund-main { display: block; width: 100%; }
+  .grid .fund-name { display: block; overflow: visible; white-space: normal; font-size: 13px; }
+  .grid .fname { display: block; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; white-space: normal; }
+  .grid .fund-flags { flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+  .grid .fund-flags:empty { display: none; }
+  .grid .fund-sub { margin-top: 2px; }
+  .grid .mobile-est-val { display: block; font-size: 14px; line-height: 1.25; white-space: nowrap; }
+  .grid .mobile-est-label { display: block; margin-top: 2px; font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .grid .mobile-est-label:empty { display: none; }
+  .board-head { gap: 8px; }
+  .board-tools { margin-left: 0; gap: 6px 8px; }
+  .board-tools :is(button,select) { min-height: 36px; }
+  .board-foot { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .topbar, .detail { transition: none !important; }
+}
