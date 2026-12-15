@@ -86,7 +86,7 @@ export function currencyName(c) {
 }
 
 const STATE_TEXT = {
-  full: '全部持仓已交易',
+  full: '已披露重仓行情齐全',
   partial: '部分市场已交易',
   pending: '等待市场开盘',
   settled: '净值已是最新',
